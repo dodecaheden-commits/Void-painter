@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Void Paint</title>
+
+<style>
+    body {
+        margin: 0;
+        background: #f5f5f5;
+        font-family: Arial, sans-serif;
+        user-select: none;
+    }
+
+    /* Pink top toolbar */
+    #topbar {
+        background: #ff9acb;
+        color: white;
+        padding: 8px 12px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 16px;
+    }
+
+    #fileMenu {
+        position: relative;
+        display: inline-block;
+        cursor: pointer;
+        font-weight: bold;
+    }
+
+    #fileDropdown {
+        display: none;
+        position: absolute;
+        background: white;
+        color: black;
+        min-width: 190px;
+        box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+        z-index: 1000;
+    }
+
+    #fileDropdown div {
+        padding: 8px 12px;
+        cursor: pointer;
+        font-size: 14px;
+    }
+
+    #fileDropdown div:hover {
+        background: #ffe0f0;
+    }
+
+    /* White tool picker */
+    #toolpicker {
+        background: white;
+        padding: 10px;
+        display: flex;
+        gap: 15px;
+        border-bottom: 2px solid #ddd;
+        align-items: center;
+        font-size: 14px;
+    }
+
+    #toolpicker button, #toolpicker input, #toolpicker select {
+        padding: 4px 8px;
+        font-size: 14px;
+    }
+
+    #toolpicker button.active {
+        background: #ff9acb;
+        color: white;
+        border: 1px solid #ff6fae;
+    }
+
+    /* Canvas */
+    #paintCanvas {
+        display: block;
+        margin: 20px auto;
+        background: white;
+        border: 2px solid #ccc;
+        border-radius: 8px;
+        cursor: crosshair;
+    }
+
+    #hiddenFileInput {
+        display: none;
+    }
+</style>
+</head>
+
+<body>
+
+    <!-- Pink toolbar with File menu -->
+    <div id="topbar">
+        <div id="fileMenu">
+            File ▾
+            <div id="fileDropdown">
+                <div id="newFile">New</div>
+                <div id="saveVDPX">Save (VDPX)</div>
+                <div id="saveAsVDPX">Save As (VDPX)</div>
+                <div id="exportPNG">Export as PNG</div>
+                <div id="exportBMP">Export as BMP</div>
+                <div id="importVDPX">Import VDPX</div>
+            </div>
+        </div>
+        <div>Void Paint</div>
+        <div></div>
+    </div>
+
+    <!-- White tool picker -->
+    <div id="toolpicker">
+        <button id="pencilBtn" class="active">Pencil</button>
+        <button id="eraserBtn">Eraser</button>
+        <button id="bucketBtn">Bucket</button>
+        <button id="shapesBtn">Shapes</button>
+        <select id="shapeType">
+            <option value="rect">Rectangle</option>
+            <option value="circle">Circle</option>
+            <option value="line">Line</option>
+        </select>
+        <button id="textBtn">Text</button>
+
+        <label>Brush Size:
+            <input type="range" id="brushSize" min="1" max="40" value="5">
+        </label>
+
+        <label>Color:
+            <input type="color" id="colorPicker" value="#000000">
+        </label>
+
+        <label>Brush Type:
+            <select id="brushType">
+                <option value="round">Round</option>
+                <option value="square">Square</option>
+            </select>
+        </label>
+    </div>
+
+    <!-- Canvas -->
+    <canvas id="paintCanvas" width="900" height="550"></canvas>
+    <input type="file" id="hiddenFileInput" accept=".vdpx">
+
+<script>
+/* ===== CORE SETUP ===== */
+const canvas = document.getElementById("paintCanvas");
+const ctx = canvas.getContext("2d");
+
+let painting = false;
+let currentTool = "pencil"; // pencil, eraser, bucket, shapes, text
+let projectName = "untitled.vdpx";
+
+let startX = 0;
+let startY = 0;
+let tempImageData = null;
+
+/* ===== UNDO / REDO ===== */
+let undoStack = [];
+let redoStack = [];
+
+function saveState() {
+    undoStack.push(canvas.toDataURL());
+    redoStack = [];
+}
+
+function undo() {
+    if (undoStack.length === 0) return;
+    redoStack.push(canvas.toDataURL());
+    let img = new Image();
+    img.src = undoStack.pop();
+    img.onload = () => ctx.drawImage(img, 0, 0);
+}
+
+function redo() {
+    if (redoStack.length === 0) return;
+    undoStack.push(canvas.toDataURL());
+    let img = new Image();
+    img.src = redoStack.pop();
+    img.onload = () => ctx.drawImage(img, 0, 0);
+}
+
+document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && e.key === "z") {
+        e.preventDefault();
+        undo();
+    }
+    if (e.ctrlKey && e.key === "y") {
+        e.preventDefault();
+        redo();
+    }
+});
+
+/* ===== UI HELPERS ===== */
+function setActiveTool(tool) {
+    currentTool = tool;
+    document.querySelectorAll("#toolpicker button").forEach(btn => btn.classList.remove("active"));
+    if (tool === "pencil") document.getElementById("pencilBtn").classList.add("active");
+    if (tool === "eraser") document.getElementById("eraserBtn").classList.add("active");
+    if (tool === "bucket") document.getElementById("bucketBtn").classList.add("active");
+    if (tool === "shapes") document.getElementById("shapesBtn").classList.add("active");
+    if (tool === "text") document.getElementById("textBtn").classList.add("active");
+}
+
+/* ===== POSITION ===== */
+function getPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+        x: e.clientX - rect.left,
+        y: e.clientY - rect.top
+    };
+}
+
+/* ===== PENCIL TOOL ===== */
+function startPencil(e) {
+    painting = true;
+    drawPencil(e);
+}
+
+function endPencil() {
+    painting = false;
+    ctx.beginPath();
+}
+
+function drawPencil(e) {
+    if (!painting) return;
+    const pos = getPos(e);
+
+    ctx.lineWidth = document.getElementById("brushSize").value;
+    ctx.lineCap = document.getElementById("brushType").value === "round" ? "round" : "butt";
+    ctx.strokeStyle = document.getElementById("colorPicker").value;
+
+    if (document.getElementById("brushType").value === "square") {
+        ctx.lineJoin = "miter";
+    } else {
+        ctx.lineJoin = "round";
+    }
+
+    ctx.lineTo(pos.x, pos.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(pos.x, pos.y);
+}
+
+/* ===== ERASER ===== */
+function drawEraser(e) {
+    if (!painting) return;
+    const pos = getPos(e);
+
+    ctx.lineWidth = document.getElementById("brushSize").value;
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#ffffff";
+
+    ctx.lineTo(pos.x, pos.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(pos.x, pos.y);
+}
+
+/* ===== BUCKET TOOL (FLOOD FILL) ===== */
+function bucketFill(e) {
+    const pos = getPos(e);
+    const targetColor = getPixelColor(pos.x, pos.y);
+    const fillColor = hexToRgba(document.getElementById("colorPicker").value);
+
+    if (colorsMatch(targetColor, fillColor)) return;
+
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const stack = [[Math.floor(pos.x), Math.floor(pos.y)]];
+
+    while (stack.length) {
+        const [x, y] = stack.pop();
+        const currentColor = getPixelColorFromData(imageData, x, y);
+        if (!colorsMatch(currentColor, targetColor)) continue;
+
+        setPixelColorInData(imageData, x, y, fillColor);
+
+        if (x > 0) stack.push([x - 1, y]);
+        if (x < canvas.width - 1) stack.push([x + 1, y]);
+        if (y > 0) stack.push([x, y - 1]);
+        if (y < canvas.height - 1) stack.push([x, y + 1]);
+    }
+
+    ctx.putImageData(imageData, 0, 0);
+}
+
+function getPixelColor(x, y) {
+    const data = ctx.getImageData(x, y, 1, 1).data;
+    return { r: data[0], g: data[1], b: data[2], a: data[3] };
+}
+
+function getPixelColorFromData(imageData, x, y) {
+    const index = (y * imageData.width + x) * 4;
+    const d = imageData.data;
+    return { r: d[index], g: d[index+1], b: d[index+2], a: d[index+3] };
+}
+
+function setPixelColorInData(imageData, x, y, color) {
+    const index = (y * imageData.width + x) * 4;
+    const d = imageData.data;
+    d[index] = color.r;
+    d[index+1] = color.g;
+    d[index+2] = color.b;
+    d[index+3] = color.a;
+}
+
+function colorsMatch(c1, c2) {
+    return c1.r === c2.r && c1.g === c2.g && c1.b === c2.b && c1.a === c2.a;
+}
+
+function hexToRgba(hex) {
+    hex = hex.replace("#", "");
+    const bigint = parseInt(hex, 16);
+    return {
+        r: (bigint >> 16) & 255,
+        g: (bigint >> 8) & 255,
+        b: bigint & 255,
+        a: 255
+    };
+}
+
+/* ===== SHAPES TOOL ===== */
+function startShape(e) {
+    const pos = getPos(e);
+    startX = pos.x;
+    startY = pos.y;
+    tempImageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    painting = true;
+}
+
+function drawShape(e) {
+    if (!painting) return;
+    const pos = getPos(e);
+    ctx.putImageData(tempImageData, 0, 0);
+
+    const shape = document.getElementById("shapeType").value;
+    const color = document.getElementById("colorPicker").value;
+    const size = document.getElementById("brushSize").value;
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = size;
+    ctx.lineCap = "round";
+
+    if (shape === "rect") {
+        ctx.strokeRect(startX, startY, pos.x - startX, pos.y - startY);
+    } else if (shape === "circle") {
+        const radius = Math.sqrt(Math.pow(pos.x - startX, 2) + Math.pow(pos.y - startY, 2));
+        ctx.beginPath();
+        ctx.arc(startX, startY, radius, 0, Math.PI * 2);
+        ctx.stroke();
+    } else if (shape === "line") {
+        ctx.beginPath();
+        ctx.moveTo(startX, startY);
+        ctx.lineTo(pos.x, pos.y);
+        ctx.stroke();
+    }
+}
+
+function endShape() {
+    painting = false;
+    tempImageData = null;
+}
+
+/* ===== TEXT TOOL ===== */
+function placeText(e) {
+    const text = prompt("Enter text:");
+    if (!text) return;
+
+    const pos = getPos(e);
+    const color = document.getElementById("colorPicker").value;
+    const size = document.getElementById("brushSize").value;
+    const fontSize = 10 + parseInt(size) * 2;
+
+    ctx.fillStyle = color;
+    ctx.font = fontSize + "px Arial";
+    ctx.fillText(text, pos.x, pos.y);
+}
+
+/* ===== FILE MENU ===== */
+const fileMenu = document.getElementById("fileMenu");
+const fileDropdown = document.getElementById("fileDropdown");
+
+fileMenu.addEventListener("click", () => {
+    fileDropdown.style.display = fileDropdown.style.display === "block" ? "none" : "block";
+});
+
+document.addEventListener("click", (e) => {
+    if (!fileMenu.contains(e.target)) {
+        fileDropdown.style.display = "none";
+    }
+});
+
+/* New */
+document.getElementById("newFile").addEventListener("click", () => {
+    saveState();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    projectName = "untitled.vdpx";
+});
+
+/* Save VDPX */
+document.getElementById("saveVDPX").addEventListener("click", () => {
+    saveVDPX(projectName);
+});
+
+/* Save As VDPX */
+document.getElementById("saveAsVDPX").addEventListener("click", () => {
+    const name = prompt("Save as (filename.vdpx):", projectName);
+    if (!name) return;
+    projectName = name.endsWith(".vdpx") ? name : name + ".vdpx";
+    saveVDPX(projectName);
+});
+
+/* Export PNG */
+document.getElementById("exportPNG").addEventListener("click", () => {
+    exportImage("png");
+});
+
+/* Export BMP (simulated via PNG data URL) */
+document.getElementById("exportBMP").addEventListener("click", () => {
+    exportImage("bmp");
+});
+
+/* Import VDPX */
+document.getElementById("importVDPX").addEventListener("click", () => {
+    document.getElementById("hiddenFileInput").click();
+});
+
+document.getElementById("hiddenFileInput").addEventListener("change", (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = function(ev) {
+        const data = JSON.parse(ev.target.result);
+        const img = new Image();
+        img.onload = function() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0);
+        };
+        img.src = data.image;
+        projectName = file.name;
+    };
+    reader.readAsText(file);
+});
+
+/* ===== VDPX SAVE/EXPORT HELPERS ===== */
+function saveVDPX(filename) {
+    const dataURL = canvas.toDataURL("image/png");
+    const data = { image: dataURL, width: canvas.width, height: canvas.height };
+    const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(a.href);
+}
+
+function exportImage(type) {
+    let mime = "image/png";
+    let ext = "png";
+    if (type === "bmp") {
+        mime = "image/png"; // still PNG data, just named .bmp
+        ext = "bmp";
+    }
+    const dataURL = canvas.toDataURL(mime);
+    const a = document.createElement("a");
+    a.href = dataURL;
+    a.download = "void-paint." + ext;
+    a.click();
+}
+
+/* ===== TOOL BUTTONS ===== */
+document.getElementById("pencilBtn").addEventListener("click", () => setActiveTool("pencil"));
+document.getElementById("eraserBtn").addEventListener("click", () => setActiveTool("eraser"));
+document.getElementById("bucketBtn").addEventListener("click", () => setActiveTool("bucket"));
+document.getElementById("shapesBtn").addEventListener("click", () => setActiveTool("shapes"));
+document.getElementById("textBtn").addEventListener("click", () => setActiveTool("text"));
+
+/* ===== CANVAS EVENTS ===== */
+canvas.addEventListener("mousedown", (e) => {
+    saveState();
+
+    if (currentTool === "pencil") startPencil(e);
+    else if (currentTool === "eraser") { painting = true; drawEraser(e); }
+    else if (currentTool === "bucket") bucketFill(e);
+    else if (currentTool === "shapes") startShape(e);
+    else if (currentTool === "text") placeText(e);
+});
+
+canvas.addEventListener("mousemove", (e) => {
+    if (currentTool === "pencil") drawPencil(e);
+    else if (currentTool === "eraser") drawEraser(e);
+    else if (currentTool === "shapes") drawShape(e);
+});
+
+canvas.addEventListener("mouseup", () => {
+    painting = false;
+    ctx.beginPath();
+    if (currentTool === "shapes") endShape();
+});
+
+canvas.addEventListener("mouseleave", () => {
+    painting = false;
+    ctx.beginPath();
+    if (currentTool === "shapes") endShape();
+});
+</script>
+
+</body>
+</html>
